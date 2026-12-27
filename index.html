@@ -1,1 +1,231 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Ты мой мир — 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#03050a;display:flex;justify-content:center;align-items:center;width:100vw;height:100dvh;overflow:hidden;font-family:'Courier New',monospace;cursor:pointer}
+#c{white-space:pre;font-weight:700;user-select:none;text-align:center}
+#hint{position:fixed;bottom:14px;color:#6889b0;font-size:12px;letter-spacing:1px;pointer-events:none;transition:opacity 0.6s}
+</style>
+</head>
+<body>
+<div id="c"></div>
+<div id="hint">нажми на экран для музыки и снега ♪</div>
+<script>
+const el = document.getElementById('c'), hint = document.getElementById('hint');
+let W = 110, H = 86, ratio = 0.6, stars = [], meteors = [];
+
+function resize() {
+    const s = document.createElement('span');
+    s.style.cssText = "font:700 100px 'Courier New',monospace;position:absolute;visibility:hidden";
+    s.textContent = 'M';
+    document.body.appendChild(s);
+    ratio = s.getBoundingClientRect().width / 100 || 0.6;
+    document.body.removeChild(s);
+
+    const mobile = window.innerHeight > window.innerWidth;
+    W = mobile ? 66 : 124;
+    H = 86;
+    const fs = Math.max(3, Math.min((window.innerWidth * 0.97) / (W * ratio), (window.innerHeight * 0.95) / H));
+    el.style.fontSize = fs + 'px';
+    el.style.lineHeight = fs + 'px';
+
+    stars = Array.from({length: mobile ? 45 : 95}, () => ({
+        x: Math.floor(Math.random() * W),
+        y: Math.floor(Math.random() * H),
+        ph: Math.random() * 6.28,
+        sp: 0.03 + Math.random() * 0.05,
+        ch: Math.random() > 0.35 ? '.' : (Math.random() > 0.5 ? '+' : '*')
+    }));
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Музыкальная шкатулка
+let ctx = null, playing = false, noteIdx = 0;
+const notes = [523.25,659.25,783.99,1046.5,987.77,783.99,659.25,587.33,493.88,587.33,783.99,987.77,880,698.46,587.33,523.25];
+
+function playNote(f) {
+    if (!ctx) return;
+    const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(0.07, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(t); o.stop(t + 1.45);
+}
+
+function startMusic() {
+    if (playing) return;
+    playing = true;
+    hint.style.opacity = '0';
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    playNote(notes[0]);
+    noteIdx = 1;
+    setInterval(() => {
+        if (ctx.state === 'suspended') ctx.resume();
+        playNote(notes[noteIdx]);
+        noteIdx = (noteIdx + 1) % notes.length;
+    }, 520);
+}
+
+const snow = Array.from({length: 130}, () => {
+    const th = Math.random() * 6.28, ph = Math.acos(2 * Math.random() - 1), r = Math.cbrt(Math.random()) * 0.66;
+    return { x: r * Math.sin(ph) * Math.cos(th), y: r * Math.cos(ph), z: r * Math.sin(ph) * Math.sin(th), sp: 0.004 + Math.random() * 0.007, ch: Math.random() > 0.4 ? '*' : '+' };
+});
+
+const plaque = [" .====================. ", " |  * ТЫ МОЙ МИР *    | ", " '====================' "];
+let ang = 0, shake = 0;
+
+function spawnMeteor() {
+    meteors.push({
+        x: Math.random() * W * 0.9 + W * 0.1,
+        y: Math.random() * H * 0.35,
+        vx: -(0.9 + Math.random() * 0.7),
+        vy: 0.45 + Math.random() * 0.35,
+        life: 24 + Math.floor(Math.random() * 14)
+    });
+}
+
+window.addEventListener('pointerdown', () => { shake = 1.0; startMusic(); spawnMeteor(); });
+
+function getPlaque(u, v) {
+    if (u < 0.28 || u > 0.72) return null;
+    const lu = (u - 0.28) / 0.44, r = Math.min(2, Math.max(0, Math.floor(v * 3)));
+    return plaque[r][Math.min(23, Math.max(0, Math.floor(lu * 24)))];
+}
+
+function addSpan(frag, col, txt) {
+    if (!txt) return;
+    if (col) {
+        const sp = document.createElement('span');
+        sp.style.color = col;
+        sp.textContent = txt;
+        frag.appendChild(sp);
+    } else frag.appendChild(document.createTextNode(txt));
+}
+
+function frame() {
+    const sz = W * H, zb = new Float32Array(sz).fill(-Infinity), cb = new Array(sz).fill(' '), cl = new Array(sz).fill('');
+
+    // Мерцающие звёзды
+    for (const st of stars) {
+        st.ph += st.sp;
+        const b = Math.sin(st.ph);
+        if (b > -0.2 && st.x < W && st.y < H) {
+            const idx = st.y * W + st.x;
+            cb[idx] = b > 0.75 ? '*' : st.ch;
+            cl[idx] = b > 0.75 ? '#d9eeff' : (b > 0.2 ? '#597aa3' : '#263852');
+        }
+    }
+
+    // Падающие звёзды
+    if (Math.random() < 0.018 && meteors.length < 3) spawnMeteor();
+    for (let i = meteors.length - 1; i >= 0; i--) {
+        const m = meteors[i];
+        for (let t = 0; t < 6; t++) {
+            const tx = Math.floor(m.x - m.vx * t * 1.3), ty = Math.floor(m.y - m.vy * t * 1.3);
+            if (tx >= 0 && tx < W && ty >= 0 && ty < H) {
+                const idx = ty * W + tx;
+                cb[idx] = t === 0 ? '@' : (t < 3 ? '*' : '.');
+                cl[idx] = t === 0 ? '#ffffff' : (t < 3 ? '#9cd6ff' : '#3d6899');
+            }
+        }
+        m.x += m.vx; m.y += m.vy; m.life--;
+        if (m.life <= 0 || m.x < 0 || m.y >= H) meteors.splice(i, 1);
+    }
+
+    const cY = Math.cos(ang), sY = Math.sin(ang), cX = Math.cos(0.22), sX = Math.sin(0.22);
+    const scY = H * 0.46, scX = scY / ratio, cyOff = -0.14;
+
+    function plot(x, y, z, ch, col) {
+        const y2 = y * cX - z * sX, z2 = y * sX + z * cX, inv = 2.1 / (z2 + 2.5);
+        const px = Math.floor(W / 2 + x * inv * scX), py = Math.floor(H / 2 + y2 * inv * scY);
+        if (px >= 0 && px < W && py >= 0 && py < H) {
+            const idx = py * W + px;
+            if (z2 > zb[idx]) { zb[idx] = z2; cb[idx] = ch; cl[idx] = col; }
+        }
+    }
+
+    // Подставка и табличка
+    const base = [[0.50,0.44],[0.54,0.52],[0.62,0.54],[0.66,0.50],[0.80,0.56],[0.86,0.62],[0.90,0.62],[0.90,0]];
+    for (let i = 0; i < base.length - 1; i++) {
+        const [y1, r1] = base[i], [y2, r2] = base[i + 1], steps = Math.max(1, Math.ceil(Math.hypot(y2 - y1, r2 - r1) * 140));
+        for (let s = 0; s <= steps; s++) {
+            const t = s / steps, y = y1 + (y2 - y1) * t, r = r1 + (r2 - r1) * t;
+            for (let k = 0; k < 180; k++) {
+                const u = k / 180, th = u * 6.28318, rx = r * Math.cos(th + ang * 0.4), rz = r * Math.sin(th + ang * 0.4);
+                const lum = Math.max(0.15, (rx / (r || 1)) * 0.5 + (rz / (r || 1)) * 0.8);
+                let ch = lum > 0.7 ? '#' : (lum > 0.45 ? '=' : '-'), col = lum > 0.65 ? '#e6b85c' : (lum > 0.4 ? '#9e6b2b' : '#573612');
+                if (y >= 0.67 && y <= 0.79) {
+                    const p = getPlaque(1 - u, (y - 0.67) / 0.12);
+                    if (p !== null) { ch = p === ' ' ? '.' : p; col = p === ' ' ? '#3b1d08' : '#ffd97d'; }
+                }
+                plot(rx, y, rz, ch, col);
+            }
+        }
+    }
+
+    // 3D сердце
+    const pulse = 1 + Math.sin(ang * 3) * 0.05;
+    for (let u = 0; u < 6.28318; u += 0.08) {
+        const hx = 16 * Math.pow(Math.sin(u), 3), hy = -(13 * Math.cos(u) - 5 * Math.cos(2 * u) - 2 * Math.cos(3 * u) - Math.cos(4 * u));
+        for (let v = -1; v <= 1; v += 0.14) {
+            const thk = Math.sqrt(Math.max(0, 1 - v * v));
+            const x = hx * thk * 0.017 * pulse, y = hy * thk * 0.017 * pulse + cyOff + 0.03, z = v * 0.15 * pulse;
+            const rx = x * cY - z * sY, rz = x * sY + z * cY, lum = Math.max(0.2, rx * 2 + rz * 3 + 0.5);
+            plot(rx, y, rz, lum > 0.85 ? '@' : (lum > 0.55 ? '#' : '*'), lum > 0.85 ? '#ff99b8' : (lum > 0.5 ? '#ff2a5f' : '#a80d36'));
+        }
+    }
+
+    // Снег внутри шара
+    const swirl = 1 + shake * 5;
+    for (const p of snow) {
+        p.y += p.sp * swirl;
+        if (p.y > 0.64) p.y = -0.64;
+        const maxR = Math.sqrt(Math.max(0, 0.44 - p.y * p.y)), curR = Math.hypot(p.x, p.z);
+        if (curR > maxR && curR > 0) { p.x *= (maxR / curR) * 0.95; p.z *= (maxR / curR) * 0.95; }
+        const sAng = ang * (1.4 + shake * 3), rx = p.x * Math.cos(sAng) - p.z * Math.sin(sAng), rz = p.x * Math.sin(sAng) + p.z * Math.cos(sAng);
+        plot(rx, p.y + cyOff, rz, p.ch, rz > 0 ? '#ffffff' : '#8cb8de');
+    }
+    shake *= 0.96;
+
+    // Стеклянный купол
+    const R = 0.72;
+    for (let ip = 1; ip < 95; ip++) {
+        const ph = (ip / 95) * 2.576, y = -R * Math.cos(ph) + cyOff, r = R * Math.sin(ph);
+        for (let it = 0; it < 180; it++) {
+            const th = (it / 180) * 6.28318, x = r * Math.cos(th), z = r * Math.sin(th);
+            if (z < -0.05) continue;
+            const rim = 1 - z / R, spec = Math.pow(Math.max(0, (x / R) * 0.5 - ((y - cyOff) / R) * 0.5 + (z / R) * 0.7), 18);
+            if (rim > 0.62 || spec > 0.25) {
+                plot(x, y, z, spec > 0.45 ? '@' : (rim > 0.82 ? '(' : '.'), spec > 0.35 ? '#ffffff' : (rim > 0.8 ? '#7ce0ff' : '#2c6b94'));
+            }
+        }
+    }
+
+    const frag = document.createDocumentFragment();
+    for (let y = 0; y < H; y++) {
+        let curCol = '', buf = '';
+        for (let x = 0; x < W; x++) {
+            const idx = y * W + x, ch = cb[idx], col = ch === ' ' ? '' : cl[idx];
+            if (col !== curCol) { addSpan(frag, curCol, buf); curCol = col; buf = ch; }
+            else buf += ch;
+        }
+        addSpan(frag, curCol, buf);
+        frag.appendChild(document.createTextNode('\n'));
+    }
+    el.replaceChildren(frag);
+    ang += 0.022;
+    requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
 
